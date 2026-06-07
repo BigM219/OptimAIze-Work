@@ -18,3 +18,7 @@ venv/
 outputs/
 sandboxes/
 *.log
+
+# Node
+node_modules/
+dist/
