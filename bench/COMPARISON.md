@@ -92,3 +92,24 @@ FFI layer is the priority.
 - [x] (rust) `files/raw` serves `video/mp4` 200 + Range 206
 - [x] (rust) snapshot -> destroy -> restore -> re-render (no reinstall), both exit 0
 - [x] (rust) 7 inline unit tests pass (jail, action parser, scripted shape)
+
+## LLM-driven run (Go impl, real model)
+
+The agent loop was exercised end-to-end with a real OpenRouter model (no scripted
+sequence). `OPENROUTER_MODEL` accepts a comma-separated ordered fallback list;
+the client tries each model in turn until one returns a usable completion:
+
+```
+moonshotai/kimi-k2.6:free, nvidia/nemotron-3-ultra-550b-a55b:free,
+poolside/laguna-m.1:free, openrouter/owl-alpha
+```
+
+Observed at test time: kimi-k2.6 returned 429 (rate-limited) -> fell back to
+nemotron-3-ultra, which drove the whole run. Prompt: "Create a 5-second video
+showing the text Hello OptimAIze on an animated dark-blue gradient background
+with a subtle glow." The model **authored the project itself** (its own
+`AgentVideo.tsx`, distinct from the scripted template) and **debugged two real
+errors autonomously** — a wrong `index.ts` import and an `interpolateColors`
+misuse — before rendering. 12 steps, state `succeeded`, `out/video.mp4` =
+1,120,979 bytes, served `video/mp4` 200 + Range. This confirms the LLM path,
+not just the scripted test path, works.

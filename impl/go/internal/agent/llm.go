@@ -21,7 +21,17 @@ var retryCodes = map[int]bool{429: true, 500: true, 502: true, 503: true, 529: t
 type LLMClient struct {
 	apiKey  string
 	baseURL string
-	Model   string
+	// Models is an ordered fallback list. The client tries each in turn until
+	// one returns a usable completion; only if all fail does Chat error out.
+	Models []string
+}
+
+// Model reports the primary (first) model, for status/logging.
+func (c *LLMClient) Model() string {
+	if len(c.Models) > 0 {
+		return c.Models[0]
+	}
+	return ""
 }
 
 func loadDotenv() map[string]string {
@@ -64,10 +74,18 @@ func NewLLMClient() *LLMClient {
 		}
 		return fallback
 	}
+	// OPENROUTER_MODEL may be a comma-separated ordered fallback list.
+	raw := pick("OPENROUTER_MODEL", "openai/gpt-4o-mini")
+	var models []string
+	for _, m := range strings.Split(raw, ",") {
+		if m = strings.TrimSpace(m); m != "" {
+			models = append(models, m)
+		}
+	}
 	return &LLMClient{
 		apiKey:  pick("OPENROUTER_API_KEY", ""),
 		baseURL: strings.TrimRight(pick("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"), "/"),
-		Model:   pick("OPENROUTER_MODEL", "openai/gpt-4o-mini"),
+		Models:  models,
 	}
 }
 
@@ -84,11 +102,29 @@ func (c *LLMClient) Chat(messages []chatMessage, maxTokens int, temperature floa
 	if !c.IsConfigured() {
 		return "", errors.New("no OPENROUTER_API_KEY configured (set it in impl/go/.env)")
 	}
+	if len(c.Models) == 0 {
+		return "", errors.New("no OPENROUTER_MODEL configured")
+	}
+	var lastErr string
+	// Try each model in the configured fallback order.
+	for _, model := range c.Models {
+		out, err := c.chatModel(model, messages, maxTokens, temperature)
+		if err == nil {
+			return out, nil
+		}
+		lastErr = fmt.Sprintf("[%s] %s", model, err.Error())
+		fmt.Printf("LLM model %s failed, falling back: %s\n", model, err.Error())
+	}
+	return "", fmt.Errorf("all %d models failed; last: %s", len(c.Models), lastErr)
+}
+
+// chatModel runs the retry loop for a single model.
+func (c *LLMClient) chatModel(model string, messages []chatMessage, maxTokens int, temperature float64) (string, error) {
 	body, _ := json.Marshal(map[string]any{
-		"model": c.Model, "messages": messages, "max_tokens": maxTokens, "temperature": temperature,
+		"model": model, "messages": messages, "max_tokens": maxTokens, "temperature": temperature,
 	})
 	client := &http.Client{Timeout: 120 * time.Second}
-	maxRetries := 4
+	maxRetries := 3
 	var lastErr string
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		req, _ := http.NewRequest("POST", c.baseURL+"/chat/completions", bytes.NewReader(body))
@@ -110,7 +146,7 @@ func (c *LLMClient) Chat(messages []chatMessage, maxTokens int, temperature floa
 				time.Sleep(backoff(attempt))
 				continue
 			}
-			return "", errors.New("LLM " + lastErr)
+			return "", errors.New(lastErr)
 		}
 		var parsed struct {
 			Choices []struct {
@@ -120,11 +156,15 @@ func (c *LLMClient) Chat(messages []chatMessage, maxTokens int, temperature floa
 			} `json:"choices"`
 		}
 		if json.Unmarshal(data, &parsed) != nil || len(parsed.Choices) == 0 {
-			return "", fmt.Errorf("LLM returned an invalid response body: %s", trim(string(data), 500))
+			return "", fmt.Errorf("invalid response body: %s", trim(string(data), 300))
 		}
-		return parsed.Choices[0].Message.Content, nil
+		content := parsed.Choices[0].Message.Content
+		if strings.TrimSpace(content) == "" {
+			return "", errors.New("empty completion content")
+		}
+		return content, nil
 	}
-	return "", fmt.Errorf("LLM unreachable after %d attempts: %s", maxRetries, lastErr)
+	return "", fmt.Errorf("unreachable after %d attempts: %s", maxRetries, lastErr)
 }
 
 func backoff(attempt int) time.Duration {
