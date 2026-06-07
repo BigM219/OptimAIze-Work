@@ -1,0 +1,33 @@
+[project]
+name = "optimaize-work"
+version = "0.1.0"
+description = "OptimAIze-Work child project: independent, lightweight, zero-idle-cost agent sandboxes with a pluggable isolation backend."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "psutil==7.2.2",
+    "fastapi==0.124.2",
+    "uvicorn[standard]==0.38.0",
+    "python-multipart==0.0.20",
+    "pytest==9.0.2",
+]
+
+[project.optional-dependencies]
+# Windows-only primitives for the default process-isolation backend. Kept
+# optional so the package installs (and the cross-platform tests run) on
+# non-Windows CI; the process backend self-reports unavailable without it.
+windows = [
+    "pywin32==311; sys_platform == 'win32'",
+]
+
+[tool.setuptools.packages.find]
+where = ["src", "apps/api"]
+include = ["optimaize_work*", "optimaize_work_api*"]
+exclude = ["outputs*", "tests*"]
+
+[build-system]
+requires = ["setuptools>=61.0.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OptimAIze-Work · Agent Sandboxes</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --border: #30363d; --text: #e6edf3;
+    --muted: #8b949e; --accent: #2f81f7; --green: #3fb950; --red: #f85149;
+    --amber: #d29922; --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 14px; }
+  header { padding: 16px 24px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 18px; margin: 0; }
+  .tier { font-size: 11px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--border); color: var(--muted); }
+  .layout { display: grid; grid-template-columns: 340px 1fr; gap: 0; height: calc(100vh - 65px); }
+  .sidebar { border-right: 1px solid var(--border); padding: 16px; overflow-y: auto; }
+  .main { padding: 16px 24px; overflow-y: auto; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+  .panel h2 { font-size: 13px; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+  button { background: var(--accent); color: #fff; border: none; padding: 8px 14px; border-radius: 6px;
+    cursor: pointer; font-size: 13px; }
+  button:hover { filter: brightness(1.1); }
+  button.secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  button.danger { background: var(--red); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  select, input, textarea { background: var(--bg); border: 1px solid var(--border); color: var(--text);
+    padding: 7px 9px; border-radius: 6px; font-size: 13px; width: 100%; font-family: inherit; }
+  textarea { font-family: var(--mono); resize: vertical; }
+  label { display: block; color: var(--muted); font-size: 12px; margin: 8px 0 3px; }
+  .sbx-card { border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin-bottom: 8px; cursor: pointer; }
+  .sbx-card.active { border-color: var(--accent); background: rgba(47,129,247,.08); }
+  .sbx-id { font-family: var(--mono); font-size: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row > * { flex: 1; }
+  .kpi { display: flex; gap: 14px; flex-wrap: wrap; }
+  .kpi div { font-size: 12px; color: var(--muted); }
+  .kpi b { color: var(--text); font-size: 16px; display: block; }
+  pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 10px;
+    font-family: var(--mono); font-size: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; max-height: 320px; }
+  .ok { color: var(--green); } .err { color: var(--red); } .warn { color: var(--amber); }
+  .empty { color: var(--muted); text-align: center; padding: 30px; }
+  .file-row { display: flex; justify-content: space-between; padding: 5px 8px; border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 12px; }
+  .file-row:hover { background: rgba(255,255,255,.03); }
+  .banner { font-size: 12px; padding: 8px 12px; border-radius: 6px; margin-bottom: 14px;
+    background: rgba(210,153,34,.12); border: 1px solid var(--amber); color: var(--amber); }
+  .log { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  video { width: 100%; max-height: 460px; background: #000; border: 1px solid var(--border); border-radius: 8px; }
+  .step { border-left: 3px solid var(--accent); padding: 8px 10px; margin: 8px 0; background: rgba(47,129,247,.06); }
+</style>
+</head>
+<body>
+<header>
+  <h1>OptimAIze-Work</h1>
+  <span class="tier" id="platform">…</span>
+  <span class="tier" id="health">connecting…</span>
+  <span style="flex:1"></span>
+  <span class="log" id="policyInfo"></span>
+</header>
+
+<div class="layout">
+  <div class="sidebar">
+    <div class="panel">
+      <h2>New sandbox</h2>
+      <label>Isolation backend</label>
+      <select id="backend"></select>
+      <label>RAM limit (MB)</label>
+      <input id="ramMb" type="number" value="1024" min="256" />
+      <label>CPU cap (% of machine)</label>
+      <input id="cpuPct" type="number" value="25" min="5" max="100" />
+      <div style="margin-top:12px"><button id="createBtn" style="width:100%">Create sandbox</button></div>
+    </div>
+    <div class="panel">
+      <h2>Live sandboxes (<span id="liveCount">0</span>/<span id="maxCount">?</span>)</h2>
+      <div id="sbxList"><div class="empty">none yet</div></div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="banner">
+      Security tier <b id="tierLabel">process</b> — hardening, not a VM boundary. Prevents accidental host
+      damage &amp; resource exhaustion; for hostile code escalate to a vm/remote backend.
+    </div>
+
+    <div class="panel">
+      <h2>Video Studio · Remotion Agent</h2>
+      <label>Video request</label>
+      <textarea id="videoPrompt" rows="3">Create a 5-second energetic intro video that says OptimAIze-Work Agentic Video, with motion and glow effects.</textarea>
+      <div class="row" style="margin-top:10px">
+        <button id="scriptedRunBtn">Generate video (scripted test)</button>
+        <button id="llmRunBtn" class="secondary">Generate video (LLM)</button>
+      </div>
+      <div id="runStatus" class="log" style="margin-top:10px">No video run yet.</div>
+      <div id="runSteps"></div>
+      <div id="videoBox" style="display:none; margin-top:12px">
+        <h2>Preview</h2>
+        <video id="videoPreview" controls></video>
+      </div>
+    </div>
+
+    <div id="detail" style="display:none">
+      <div class="panel">
+        <h2>Sandbox <span class="sbx-id" id="detailId"></span></h2>
+        <div class="kpi" id="usage"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Run command</h2>
+        <div class="row">
+          <input id="cmd" placeholder="e.g. python --version" value="echo hello from sandbox" style="flex:4" />
+          <button id="runBtn" style="flex:1">Run</button>
+        </div>
+        <div id="execOut"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Files (jailed)</h2>
+        <div class="row">
+          <input id="filePath" placeholder="path/in/jail.txt" value="hello.txt" style="flex:2" />
+          <button id="writeBtn" class="secondary">Write</button>
+          <button id="listBtn" class="secondary">List</button>
+        </div>
+        <label>Content</label>
+        <textarea id="fileContent" rows="3">written from the web UI</textarea>
+        <div id="fileList"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Lifecycle</h2>
+        <div class="row">
+          <button id="snapshotBtn" class="secondary">Snapshot</button>
+          <button id="killBtn" class="secondary">Kill (keep files)</button>
+          <button id="destroyBtn" class="danger">Destroy</button>
+        </div>
+        <div id="snapshotOut" class="log" style="margin-top:8px"></div>
+      </div>
+    </div>
+
+    <div id="noSelection" class="panel"><div class="empty">Create or select a sandbox to begin.</div></div>
+  </div>
+</div>
+
+<script>
+const API = (location.origin) + "/api/v1/work";
+let current = null;
+let currentRun = null;
+let runPoll = null;
+
+function el(id){ return document.getElementById(id); }
+async function api(path, opts){
+  const res = await fetch(API + path, Object.assign({headers:{"Content-Type":"application/json"}}, opts));
+  const body = await res.json().catch(()=>({}));
+  if(!res.ok) throw new Error(body.detail || (res.status + " " + res.statusText));
+  return body;
+}
+
+async function loadHealth(){
+  try {
+    const h = await (await fetch(location.origin + "/api/v1/health")).json();
+    el("platform").textContent = h.platform + " · default=" + h.default_backend;
+    el("health").textContent = "API ok v" + h.version; el("health").className = "tier ok";
+  } catch(e){ el("health").textContent = "API down"; el("health").className = "tier err"; }
+}
+
+async function loadBackends(){
+  const {backends} = await api("/backends");
+  const sel = el("backend");
+  sel.innerHTML = "";
+  backends.forEach(b => {
+    const o = document.createElement("option");
+    o.value = b.name;
+    o.textContent = b.name + " [" + b.security_tier + "]" + (b.available ? "" : " — unavailable");
+    o.disabled = !b.available;
+    if(b.default) o.selected = true;
+    sel.appendChild(o);
+  });
+}
+
+async function loadPolicy(){
+  const {policy} = await api("/runtime-config");
+  el("maxCount").textContent = policy.max_concurrent_sandboxes;
+  el("policyInfo").textContent =
+    `profile=${policy.profile} · budget ${policy.cpu_budget_pct}% CPU / ${(policy.ram_budget_bytes/1073741824).toFixed(1)}GB · ${policy.physical_cores} cores`;
+}
+
+async function refreshList(){
+  const {sandboxes, live, max} = await api("/sandboxes");
+  el("liveCount").textContent = live; el("maxCount").textContent = max;
+  const list = el("sbxList");
+  if(!sandboxes.length){ list.innerHTML = '<div class="empty">none yet</div>'; return; }
+  list.innerHTML = "";
+  sandboxes.forEach(s => {
+    const card = document.createElement("div");
+    card.className = "sbx-card" + (s.sandbox_id === current ? " active" : "");
+    card.innerHTML = `<div class="sbx-id">${s.sandbox_id}</div>
+      <div class="log">${s.backend} · ${s.security_tier} · ${(s.quota.ram_bytes/1048576).toFixed(0)}MB · ${s.quota.cpu_rate_pct}%</div>`;
+    card.onclick = () => selectSandbox(s.sandbox_id);
+    list.appendChild(card);
+  });
+}
+
+async function selectSandbox(id){
+  current = id;
+  el("detail").style.display = "block";
+  el("noSelection").style.display = "none";
+  el("detailId").textContent = id;
+  await refreshList();
+  await refreshUsage();
+  el("execOut").innerHTML = ""; el("fileList").innerHTML = "";
+}
+
+async function refreshUsage(){
+  if(!current) return;
+  try {
+    const u = await api("/sandboxes/" + current + "/usage");
+    el("usage").innerHTML =
+      `<div><b>${u.active_processes}</b>active procs</div>
+       <div><b>${(u.ram_bytes/1048576).toFixed(0)}</b>MB peak job</div>
+       <div><b>${u.wall_clock_s}</b>s alive</div>`;
+  } catch(e){ /* sandbox may be gone */ }
+}
+
+el("createBtn").onclick = async () => {
+  el("createBtn").disabled = true;
+  try {
+    const quota = {
+      ram_bytes: parseInt(el("ramMb").value) * 1048576,
+      cpu_rate_pct: parseFloat(el("cpuPct").value),
+    };
+    const info = await api("/sandboxes", {method:"POST", body: JSON.stringify({backend: el("backend").value, quota})});
+    el("tierLabel").textContent = info.security_tier;
+    await selectSandbox(info.sandbox_id);
+  } catch(e){ alert("Create failed: " + e.message); }
+  el("createBtn").disabled = false;
+};
+
+el("runBtn").onclick = async () => {
+  if(!current) return;
+  el("runBtn").disabled = true;
+  const out = el("execOut");
+  out.innerHTML = '<div class="log">running…</div>';
+  try {
+    const r = await api("/sandboxes/" + current + "/exec", {method:"POST", body: JSON.stringify({command: el("cmd").value})});
+    const cls = r.ok ? "ok" : "err";
+    out.innerHTML = `<div class="${cls}">exit=${r.exit_code} · ${r.duration_s}s` +
+      (r.timed_out ? " · TIMED OUT" : "") + (r.killed_by_cap ? " · KILLED BY CAP" : "") + `</div>` +
+      (r.stdout ? `<pre>${escapeHtml(r.stdout)}</pre>` : "") +
+      (r.stderr ? `<pre class="err">${escapeHtml(r.stderr)}</pre>` : "");
+    await refreshUsage();
+  } catch(e){ out.innerHTML = `<div class="err">${e.message}</div>`; }
+  el("runBtn").disabled = false;
+};
+
+el("writeBtn").onclick = async () => {
+  if(!current) return;
+  try {
+    await api("/sandboxes/" + current + "/files", {method:"POST",
+      body: JSON.stringify({path: el("filePath").value, content: el("fileContent").value})});
+    await listFiles();
+  } catch(e){ alert("Write failed: " + e.message); }
+};
+
+el("listBtn").onclick = listFiles;
+async function listFiles(){
+  if(!current) return;
+  try {
+    const {entries} = await api("/sandboxes/" + current + "/files?path=.");
+    const box = el("fileList");
+    if(!entries.length){ box.innerHTML = '<div class="empty">empty</div>'; return; }
+    box.innerHTML = "";
+    entries.forEach(e => {
+      const row = document.createElement("div");
+      row.className = "file-row";
+      row.innerHTML = `<span>${e.is_dir ? "📁" : "📄"} ${e.path}</span><span class="log">${e.size}B</span>`;
+      box.appendChild(row);
+    });
+  } catch(e){ el("fileList").innerHTML = `<div class="err">${e.message}</div>`; }
+}
+
+el("snapshotBtn").onclick = async () => {
+  if(!current) return;
+  el("snapshotOut").textContent = "snapshotting… (node_modules can take time)";
+  try {
+    const r = await api("/sandboxes/" + current + "/snapshot", {method:"POST"});
+    el("snapshotOut").textContent = "saved snapshot " + r.snapshot_ref;
+  } catch(e){ el("snapshotOut").textContent = "snapshot failed: " + e.message; }
+};
+
+el("scriptedRunBtn").onclick = () => startVideoRun(true);
+el("llmRunBtn").onclick = () => startVideoRun(false);
+
+async function startVideoRun(scripted){
+  const prompt = el("videoPrompt").value;
+  el("runSteps").innerHTML = "";
+  el("videoBox").style.display = "none";
+  el("runStatus").textContent = scripted ? "starting scripted run…" : "starting LLM run…";
+  try {
+    const run = await api("/agent/runs", {method:"POST", body: JSON.stringify({prompt, scripted})});
+    currentRun = run.run_id;
+    if(run.sandbox_id) current = run.sandbox_id;
+    if(runPoll) clearInterval(runPoll);
+    await refreshRun();
+    runPoll = setInterval(refreshRun, 2000);
+  } catch(e){ el("runStatus").textContent = "run failed to start: " + e.message; }
+}
+
+async function refreshRun(){
+  if(!currentRun) return;
+  try {
+    const run = await api("/agent/runs/" + currentRun);
+    if(run.sandbox_id) current = run.sandbox_id;
+    el("runStatus").textContent = `${run.run_id} · ${run.state}` + (run.sandbox_id ? ` · ${run.sandbox_id}` : "");
+    el("runSteps").innerHTML = (run.steps || []).map(s =>
+      `<div class="step"><div class="log">#${s.index} · ${escapeHtml(s.tool)} · ${new Date(s.timestamp*1000).toLocaleTimeString()}</div>` +
+      `<div>${escapeHtml(s.thought || "")}</div><pre>${escapeHtml((s.observation || "").slice(0, 2000))}</pre></div>`
+    ).join("");
+    if(run.state === "succeeded" && run.final_output_path && run.sandbox_id){
+      clearInterval(runPoll); runPoll = null;
+      current = run.sandbox_id;
+      await refreshList();
+      await selectSandbox(current);
+      const src = `${API}/sandboxes/${run.sandbox_id}/files/raw?path=${encodeURIComponent(run.final_output_path)}&t=${Date.now()}`;
+      el("videoPreview").src = src;
+      el("videoBox").style.display = "block";
+    }
+    if(run.state === "failed" || run.state === "cancelled"){
+      clearInterval(runPoll); runPoll = null;
+      if(run.error) el("runStatus").textContent += " · " + run.error;
+    }
+  } catch(e){ el("runStatus").textContent = "poll failed: " + e.message; }
+}
+
+el("killBtn").onclick = async () => {
+  if(!current) return;
+  await api("/sandboxes/" + current + "/kill", {method:"POST"});
+  await refreshUsage();
+};
+el("destroyBtn").onclick = async () => {
+  if(!current) return;
+  await api("/sandboxes/" + current, {method:"DELETE"});
+  current = null;
+  el("detail").style.display = "none"; el("noSelection").style.display = "block";
+  await refreshList();
+};
+
+function escapeHtml(s){ return s.replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+
+(async function init(){
+  await loadHealth();
+  await loadBackends();
+  await loadPolicy();
+  await refreshList();
+  setInterval(() => { loadHealth(); refreshList(); refreshUsage(); }, 4000);
+})();
+</script>
+</body>
+</html>
