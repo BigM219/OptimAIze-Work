@@ -9,13 +9,14 @@ file jail, Job Object caging). Metrics are measured on the development host
 
 | Metric | Python (reference) | TypeScript | Go | Rust |
 | --- | --- | --- | --- | --- |
-| Cold start to `/health` 200 | ~1500 ms (uvicorn) | **650 ms** | _pending_ | _pending_ |
-| Idle RSS | ~70 MB | **68 MB** | _pending_ | _pending_ |
-| Distributable size | venv ~120 MB | dist 108 KB + node_modules 57 MB | _pending_ | _pending_ |
+| Cold start to `/health` 200 | ~1500 ms (uvicorn) | 650 ms | **124 ms** | _pending_ |
+| Idle RSS | ~70 MB | 68 MB | **9 MB** | _pending_ |
+| Distributable size | venv ~120 MB | dist 108 KB + node_modules 57 MB | **single 10.9 MB binary** | _pending_ |
 | Single-file binary | no | with SEA (later) | yes (`go build`) | yes (`cargo build --release`) |
-| Scripted demo (install + render) | ~63 s | ~40 s | _pending_ | _pending_ |
-| Re-render after restore | exit 0, ~33 s | exit 0, ~32 s | _pending_ | _pending_ |
-| FFI cleanliness (Job Object) | ctypes (verbose) | koffi (struct encode/decode) | _pending_ | _pending_ |
+| Scripted demo (install + render) | ~63 s | ~40 s | ~40 s | _pending_ |
+| Re-render after restore | exit 0, ~33 s | exit 0, ~32 s | exit 0, ~32 s | _pending_ |
+| FFI cleanliness (Job Object) | ctypes (verbose) | koffi (struct encode/decode) | x/sys/windows (clean syscalls) | _pending_ |
+| Cage-before-execute | full (CREATE_SUSPENDED) | spawn-then-assign (race) | **full (CREATE_SUSPENDED)** | _pending_ |
 
 ## Notes per implementation
 
@@ -32,7 +33,13 @@ is assigned to the Job immediately after spawn (tiny race; acceptable for a
 hardening tier). 8 contract tests pass; full demo verified.
 
 ### Go (`impl/go`)
-_Pending._
+Stdlib `net/http` + `golang.org/x/sys/windows` for the Job Object,
+`archive/zip` for `\\?\` long-path snapshots, `net/http` client for OpenRouter.
+Go can spawn `CREATE_SUSPENDED`, so it does the full cage-before-execute
+sequence (spawn suspended -> assign to job -> `NtResumeProcess`) like Python.
+Compiles to a single 10.9 MB binary with no runtime dependency. Fastest cold
+start and smallest idle footprint measured. Contract tests pass; full demo
+(scripted render + snapshot/restore re-render) verified end-to-end.
 
 ### Rust (`impl/rust`)
 _Pending._
@@ -46,3 +53,11 @@ _Pending._
 - [x] (ts) `files/raw` serves `video/mp4` 200 + Range 206
 - [x] (ts) snapshot -> destroy -> restore -> re-render (no reinstall), both exit 0
 - [x] (ts) 8 contract unit tests pass
+- [x] (go) `/health` 200, backends listed, process backend available
+- [x] (go) sandbox create/exec/usage; node runs caged in jailed workdir
+- [x] (go) file jail blocks `..` and absolute/drive paths (400)
+- [x] (go) admission control enforces dev concurrency cap (503)
+- [x] (go) scripted Remotion run -> `out/video.mp4` (2,512,103 bytes)
+- [x] (go) `files/raw` serves `video/mp4` 200 + Range 206
+- [x] (go) snapshot -> destroy -> restore -> re-render (no reinstall), both exit 0
+- [x] (go) contract tests pass (jail, snapshot round-trip, action parser, scripted)
