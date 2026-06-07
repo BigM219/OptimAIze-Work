@@ -9,14 +9,14 @@ file jail, Job Object caging). Metrics are measured on the development host
 
 | Metric | Python (reference) | TypeScript | Go | Rust |
 | --- | --- | --- | --- | --- |
-| Cold start to `/health` 200 | ~1500 ms (uvicorn) | 650 ms | **124 ms** | _pending_ |
-| Idle RSS | ~70 MB | 68 MB | **9 MB** | _pending_ |
-| Distributable size | venv ~120 MB | dist 108 KB + node_modules 57 MB | **single 10.9 MB binary** | _pending_ |
+| Cold start to `/health` 200 | ~1500 ms (uvicorn) | 650 ms | **124 ms** | 656 ms |
+| Idle RSS | ~70 MB | 68 MB | **9 MB** | 9 MB |
+| Distributable size | venv ~120 MB | dist 108 KB + node_modules 57 MB | single 10.9 MB binary | **single 2.3 MB binary** |
 | Single-file binary | no | with SEA (later) | yes (`go build`) | yes (`cargo build --release`) |
-| Scripted demo (install + render) | ~63 s | ~40 s | ~40 s | _pending_ |
-| Re-render after restore | exit 0, ~33 s | exit 0, ~32 s | exit 0, ~32 s | _pending_ |
-| FFI cleanliness (Job Object) | ctypes (verbose) | koffi (struct encode/decode) | x/sys/windows (clean syscalls) | _pending_ |
-| Cage-before-execute | full (CREATE_SUSPENDED) | spawn-then-assign (race) | **full (CREATE_SUSPENDED)** | _pending_ |
+| Scripted demo (install + render) | ~63 s | ~40 s | ~40 s | ~40 s |
+| Re-render after restore | exit 0, ~33 s | exit 0, ~32 s | exit 0, ~32 s | exit 0, ~33 s |
+| FFI cleanliness (Job Object) | ctypes (verbose) | koffi (struct encode/decode) | x/sys/windows (clean syscalls) | windows crate (typed, safest) |
+| Cage-before-execute | full (CREATE_SUSPENDED) | spawn-then-assign (race) | full (CREATE_SUSPENDED) | full (CREATE_SUSPENDED) |
 
 ## Notes per implementation
 
@@ -42,7 +42,31 @@ start and smallest idle footprint measured. Contract tests pass; full demo
 (scripted render + snapshot/restore re-render) verified end-to-end.
 
 ### Rust (`impl/rust`)
-_Pending._
+axum + tokio; Job Object via the typed `windows` crate (`Win32::System::JobObjects`),
+`NtResumeProcess` loaded dynamically; `zip` + `walkdir` for `\\?\` long-path
+snapshots; `ureq` for OpenRouter. Full cage-before-execute (CREATE_SUSPENDED).
+Smallest distributable (2.3 MB, `opt-level=z` + LTO + strip), 9 MB idle RSS.
+Cold start ~656 ms (tokio runtime + TLS init); the steady-state footprint is the
+draw, not boot time. 7 inline unit tests pass; full demo verified end-to-end.
+
+## Recommendation
+
+For this harness (I/O-bound, long-lived, single-binary distribution) the
+contenders are **Go** and **Rust**:
+
+- **Go** — fastest cold start (124 ms), 9 MB idle, one 10.9 MB binary with zero
+  external toolchain at runtime, the simplest FFI, and the least code. Best
+  default for shipping and operating.
+- **Rust** — smallest binary (2.3 MB), 9 MB idle, the safest/most-typed Win32
+  bindings, but higher cold start and the longest build/iteration time.
+- **TypeScript** — best agent/MCP ecosystem and fastest to extend, but 68 MB
+  idle and a 57 MB node_modules make it the heaviest to ship.
+- **Python** — reference only; heaviest startup and the MSIX `%LOCALAPPDATA%`
+  hazard. Keep for history.
+
+**Suggested production runtime: Go** (operational simplicity + lowest cold
+start), with Rust as the choice if absolute footprint or memory-safety of the
+FFI layer is the priority.
 
 ## Verification checklist (per impl)
 
@@ -61,3 +85,10 @@ _Pending._
 - [x] (go) `files/raw` serves `video/mp4` 200 + Range 206
 - [x] (go) snapshot -> destroy -> restore -> re-render (no reinstall), both exit 0
 - [x] (go) contract tests pass (jail, snapshot round-trip, action parser, scripted)
+- [x] (rust) `/health` 200, backends listed, process backend available
+- [x] (rust) sandbox create/exec/usage; node runs caged in jailed workdir
+- [x] (rust) file jail blocks `..` and absolute/drive paths (400); relative paths normalized
+- [x] (rust) scripted Remotion run -> `out/video.mp4` (2,512,103 bytes)
+- [x] (rust) `files/raw` serves `video/mp4` 200 + Range 206
+- [x] (rust) snapshot -> destroy -> restore -> re-render (no reinstall), both exit 0
+- [x] (rust) 7 inline unit tests pass (jail, action parser, scripted shape)
